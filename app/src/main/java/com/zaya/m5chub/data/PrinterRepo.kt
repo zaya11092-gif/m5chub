@@ -55,6 +55,12 @@ class PrinterRepo(private val scope: CoroutineScope) {
     private var printing = false
     private var paused = false
 
+    companion object {
+        /** Global print-active flag, watched by the updater to defer installs. */
+        @Volatile
+        var printingNow = false
+    }
+
     fun connect() {
         if (ws != null) return
         val req = Request.Builder().url("http://127.0.0.1:4470/ws/mqtt").build()
@@ -133,6 +139,7 @@ class PrinterRepo(private val scope: CoroutineScope) {
             1052 -> s = s.copy(currentLayer = o.optInt("real_print_layer", o.optInt("value", s.currentLayer)),
                                totalLayers = o.optInt("total_layer", o.optInt("total", s.totalLayers)))
         }
+        printingNow = printing || paused
         s = s.copy(connected = true, printing = printing, paused = paused)
         _state.value = s
     }

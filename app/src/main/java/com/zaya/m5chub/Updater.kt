@@ -75,6 +75,10 @@ object Updater {
                     dest.outputStream().use { o -> r.body!!.byteStream().copyTo(o) }
                 }
             pruneOldUpdates(updatesDir, keep = 2) // newest pending + previous for rollback
+            // never interrupt an active or paused print — the update waits
+            if (com.zaya.m5chub.data.PrinterRepo.printingNow) {
+                return@withContext "print in progress — update v$versionCode saved, installs after it ends"
+            }
             queueInstall(context, dest)
             "update v$versionCode downloaded (${apkSize / 1e6} MB) — confirm to install"
         } catch (e: Exception) {
