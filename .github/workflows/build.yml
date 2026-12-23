@@ -1,0 +1,56 @@
+name: build
+
+on:
+  schedule:
+    - cron: '0 9 * * *'   # daily 09:00 UTC
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # the 193MB failure model is not in git — fetch it from the bootstrap release
+      - name: Fetch large assets
+        run: |
+          if [ ! -f app/src/main/assets/ai/obico_failure.onnx ]; then
+            curl -sL -o app/src/main/assets/ai/obico_failure.onnx \
+              https://github.com/zaya11092-gif/m5chub/releases/download/bootstrap/obico_failure.onnx
+            ls -la app/src/main/assets/ai/
+          fi
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: m5chub-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Update nightly release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(grep versionCode app/build.gradle.kts | sed 's/[^0-9]*//;s/[^0-9].*//' | tr -d ' ')
+          echo "{\"versionCode\": $VER}" > version.json
+          gh release view nightly --repo zaya11092-gif/m5chub 2>/dev/null || \
+            gh release create nightly --repo zaya11092-gif/m5chub --title "nightly" --notes "Automated daily build"
+          gh release upload nightly --repo zaya11092-gif/m5chub \
+            app/build/outputs/apk/debug/app-debug.apk version.json --clobber

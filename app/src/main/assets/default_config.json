@@ -1,0 +1,85 @@
+{
+  "account": {
+    "auth_token": "",
+    "region": "us",
+    "user_id": "b420a58cc33ca5cbb2f394250bf1568f66b4602a",
+    "email": "",
+    "country": "US",
+    "__type__": "Account"
+  },
+  "printers": [
+    {
+      "id": 0,
+      "sn": "",
+      "name": "printer",
+      "model": "V8110",
+      "create_time": 1689850069.0,
+      "update_time": 1794316146.0,
+      "wifi_mac": "E8EECC9615BB",
+      "ip_addr": "",
+      "mqtt_key": "",
+      "api_hosts": [
+        "34.223.135.175",
+        "50.18.152.83",
+        "3.136.55.77"
+      ],
+      "p2p_hosts": [
+        "34.223.135.175",
+        "p2p-mk-ohi.eufylife.com",
+        "p2p-mk-cal.eufylife.com"
+      ],
+      "p2p_duid": "",
+      "p2p_key": "",
+      "p2p_did": "",
+      "__type__": "Printer"
+    }
+  ],
+  "upload_rate_mbps": 10,
+  "notifications": {
+    "apprise": {
+      "enabled": false,
+      "server_url": "",
+      "key": "",
+      "tag": "",
+      "events": {
+        "print_started": true,
+        "print_finished": true,
+        "print_failed": true,
+        "gcode_uploaded": true,
+        "print_progress": true
+      },
+      "progress": {
+        "interval_percent": 25,
+        "include_image": false,
+        "snapshot_quality": "hd",
+        "snapshot_fallback": true
+      },
+      "templates": {
+        "print_started": "Print started: {filename}",
+        "print_finished": "Print finished: {filename} ({duration})",
+        "print_failed": "Print failed: {filename} ({reason})",
+        "gcode_uploaded": "Upload complete: {filename} ({size})",
+        "print_progress": "Progress: {percent}% - {filename}"
+      }
+    }
+  },
+  "timelapse": {
+    "enabled": true,
+    "interval": 30,
+    "max_videos": 10,
+    "save_persistent": true,
+    "output_dir": "C:\\Users\\user\\AppData\\Local\\ankerctl\\ankerctl\\captures",
+    "light": null
+  },
+  "home_assistant": {
+    "enabled": false,
+    "mqtt_host": "localhost",
+    "mqtt_port": 1883,
+    "mqtt_username": "",
+    "mqtt_password": "",
+    "discovery_prefix": "homeassistant",
+    "node_id": "ankermake_m5"
+  },
+  "active_printer_index": 0,
+  "__type__": "Config"
+}
