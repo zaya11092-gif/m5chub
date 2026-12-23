@@ -26,6 +26,16 @@ android {
     chaquopy {
     }
 
+    signingConfigs {
+        // fixed debug key committed to the repo — keeps updates installable
+        // across local AND CI builds (a fresh CI debug key would be rejected)
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
