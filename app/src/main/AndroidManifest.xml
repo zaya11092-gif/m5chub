@@ -31,6 +31,10 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".UpdateStatusReceiver"
+            android:exported="false" />
+
         <service
             android:name=".BackendService"
             android:exported="false"

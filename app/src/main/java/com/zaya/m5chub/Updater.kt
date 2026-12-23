@@ -66,17 +66,33 @@ object Updater {
             val current = AppPrefs.versionCode(context)
             if (versionCode <= current) return@withContext "up to date (v$versionCode)"
             if (apkUrl == null) return@withContext "release has no APK"
-            val dest = File(context.cacheDir, "update-${versionCode}.apk")
+            val updatesDir = File(context.filesDir, "updates").apply { mkdirs() }
+            val dest = File(updatesDir, "update-${versionCode}.apk")
             val dl = okhttp3.Request.Builder().url(apkUrl).build()
             client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
                 .newCall(dl).execute().use { r ->
                     if (!r.isSuccessful) return@withContext "apk download failed (HTTP ${r.code})"
                     dest.outputStream().use { o -> r.body!!.byteStream().copyTo(o) }
                 }
+            pruneOldUpdates(updatesDir, keep = 2) // newest pending + previous for rollback
             queueInstall(context, dest)
             "update v$versionCode downloaded (${apkSize / 1e6} MB) — confirm to install"
         } catch (e: Exception) {
             "update check failed: ${e.message}"
+        }
+    }
+
+    /**
+     * Keep only the newest [keep] APKs (pending install + previous for rollback);
+     * older versions are deleted.
+     */
+    private fun pruneOldUpdates(dir: File, keep: Int) {
+        val apks = dir.listFiles { f -> f.name.startsWith("update-") && f.extension == "apk" }
+            ?.sortedByDescending { f -> f.name.removePrefix("update-").removeSuffix(".apk").toIntOrNull() ?: 0 }
+            ?: return
+        for (f in apks.drop(keep)) {
+            runCatching { f.delete() }
+            android.util.Log.i("Updater", "pruned old update ${f.name}")
         }
     }
 
@@ -90,12 +106,37 @@ object Updater {
             apk.inputStream().use { it.copyTo(out) }
             session.fsync(out)
         }
-        val intent = android.content.Intent(context, MainActivity::class.java)
-        val pending = android.app.PendingIntent.getActivity(
+        val intent = android.content.Intent(context, UpdateStatusReceiver::class.java)
+        val pending = android.app.PendingIntent.getBroadcast(
             context, 0, intent,
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         session.commit(pending.intentSender)
         session.close()
+    }
+}
+
+/**
+ * Receives install-session status. When the system needs user action, the real
+ * confirmation dialog (or "install unknown apps" grant screen) arrives as
+ * EXTRA_INTENT — start it on top of the app.
+ */
+class UpdateStatusReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: android.content.Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm = @Suppress("DEPRECATION")
+                intent.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
+                confirm?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                android.util.Log.i("Updater", "user action needed — launching confirm dialog")
+                confirm?.let { context.startActivity(it) }
+            }
+            PackageInstaller.STATUS_SUCCESS ->
+                android.util.Log.i("Updater", "update applied")
+            else ->
+                android.util.Log.e("Updater", "install failed: status=$status " +
+                    intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+        }
     }
 }
 
