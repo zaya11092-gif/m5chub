@@ -974,7 +974,7 @@ class MainActivity : ComponentActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Enabled", fontSize = 14.sp)
-                            Text("Obico AI model, runs fully on-device", fontSize = 11.sp,
+                            Text("On-device AI model, runs fully on this phone", fontSize = 11.sp,
                                 color = Color.Gray)
                         }
                         Switch(detection, {
@@ -982,7 +982,7 @@ class MainActivity : ComponentActivity() {
                         })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Use AI model (Obico)", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Text("Use AI model", fontSize = 14.sp, modifier = Modifier.weight(1f))
                         Switch(useAi, { useAi = it; AppPrefs.useAiModel = it; engine.useAiModel = it })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
