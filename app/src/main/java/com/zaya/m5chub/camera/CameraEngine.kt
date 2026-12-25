@@ -571,7 +571,61 @@ class CameraEngine private constructor(private val context: Context) {
             android.util.Log.w("CameraEngine", "timelapse: no imageCapture bound — frame skipped")
             return
         }
-        captureFrame("layer_${current.toString().padStart(5, '0')}.jpg")
+        // don't snap immediately: wait until the scene settles (printhead parked /
+        // same visual position as the previous layer) before taking the photo
+        pendingLayerCapture = true
+        pendingLayerNum = current
+        pendingSince = System.currentTimeMillis()
+        settleFrames = 0
+    }
+
+    // ---- layer-settle snapshot logic ----
+    @Volatile private var pendingLayerCapture = false
+    private var pendingLayerNum = 0
+    private var pendingSince = 0L
+    private var settleFrames = 0
+    private var settlePrevFrame: ByteArray? = null
+    private var lastSettleCheck = 0L
+
+    /** Mean abs luma diff vs the previous analyzer frame (0-255 scale). */
+    private fun frameDiff(bitmap: Bitmap): Double {
+        val small = Bitmap.createScaledBitmap(bitmap, 64, 48, true)
+        val px = IntArray(64 * 48)
+        small.getPixels(px, 0, 64, 0, 0, 64, 48)
+        small.recycle()
+        val cur = ByteArray(64 * 48)
+        for (i in px.indices)
+            cur[i] = (((px[i] shr 16 and 0xFF) * 30 + (px[i] shr 8 and 0xFF) * 59 + (px[i] and 0xFF) * 11) / 100).toByte()
+        val prev = settlePrevFrame
+        settlePrevFrame = cur
+        if (prev == null || prev.size != cur.size) return 255.0
+        var diff = 0L
+        for (i in cur.indices) diff += Math.abs(cur[i] - prev[i])
+        return diff.toDouble() / cur.size
+    }
+
+    /**
+     * Called per analyzer frame. When a layer-change capture is pending, waits
+     * until the frame is stable (printhead parked in a consistent spot) for
+     * several consecutive frames, then takes the snapshot. A 45 s timeout keeps
+     * a layer from being lost if the scene never fully settles.
+     */
+    private fun maybeCaptureSettledLayer(bitmap: Bitmap) {
+        if (!capturing || !pendingLayerCapture) return
+        val now = System.currentTimeMillis()
+        if (now - lastSettleCheck < 100) return // ~10fps is plenty for settle detection
+        lastSettleCheck = now
+        val diff = frameDiff(bitmap)
+        if (diff < 3.5) settleFrames++ else settleFrames = 0
+        val timeout = now - pendingSince > 45_000
+        if (settleFrames >= 5 || timeout) {
+            pendingLayerCapture = false
+            settleFrames = 0
+            settlePrevFrame = null
+            android.util.Log.i("CameraEngine",
+                "timelapse: layer $pendingLayerNum snapshot (settled=${settleFrames >= 5})")
+            captureFrame("layer_${pendingLayerNum.toString().padStart(5, '0')}.jpg")
+        }
     }
 
     /**
@@ -651,6 +705,7 @@ class CameraEngine private constructor(private val context: Context) {
      * below are fallbacks.
      */
     fun processFrame(bitmap: Bitmap) {
+        maybeCaptureSettledLayer(bitmap)
         val det = multiDetector()
         val now = System.currentTimeMillis()
         if (det != null) {
