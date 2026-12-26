@@ -139,9 +139,10 @@ object Updater {
             session.fsync(out)
         }
         val intent = android.content.Intent(context, UpdateStatusReceiver::class.java)
+        // MUST be mutable: the system writes EXTRA_STATUS into this PendingIntent
         val pending = android.app.PendingIntent.getBroadcast(
             context, 0, intent,
-            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+            android.app.PendingIntent.FLAG_MUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         session.commit(pending.intentSender)
         session.close()
     }
