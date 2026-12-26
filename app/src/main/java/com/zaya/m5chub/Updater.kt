@@ -96,6 +96,16 @@ object Updater {
             if (com.zaya.m5chub.data.PrinterRepo.printingNow) {
                 return@withContext "print in progress — update v$versionCode saved, installs after it ends"
             }
+            // one-time gate: without the "install unknown apps" grant, commit() fails
+            // silently — send the user to the toggle instead
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                val grant = android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:com.zaya.m5chub"))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(grant)
+                return@withContext "grant 'Install unknown apps' for M5C Hub, then tap Check now"
+            }
             queueInstall(context, dest)
             if (complete) "pending update v$versionCode — confirm to install"
             else "update v$versionCode downloaded (${apkSize / 1e6} MB) — confirm to install"
