@@ -54,9 +54,14 @@ class PrinterRepo(private val scope: CoroutineScope) {
     private var ws: WebSocket? = null
     private var printing = false
     private var paused = false
+    private var lastPayloadAt = 0L
 
     companion object {
-        /** Global print-active flag, watched by the updater to defer installs. */
+        /**
+         * Global print-active flag, watched by the updater to defer installs.
+         * Only true while MQTT state is FRESH (payload within the last 2 min) —
+         * a dropped connection mid-print must never wedge this true forever.
+         */
         @Volatile
         var printingNow = false
     }
@@ -71,6 +76,7 @@ class PrinterRepo(private val scope: CoroutineScope) {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
                 _wsConnected.value = false
                 ws = null
+                printingNow = false // connection gone: print state unknown, don't block updates
                 _state.value = _state.value.copy(connected = false)
                 scope.launch {
                     kotlinx.coroutines.delay(3000)
@@ -139,7 +145,8 @@ class PrinterRepo(private val scope: CoroutineScope) {
             1052 -> s = s.copy(currentLayer = o.optInt("real_print_layer", o.optInt("value", s.currentLayer)),
                                totalLayers = o.optInt("total_layer", o.optInt("total", s.totalLayers)))
         }
-        printingNow = printing || paused
+        lastPayloadAt = System.currentTimeMillis()
+        printingNow = (printing || paused) && System.currentTimeMillis() - lastPayloadAt < 120_000
         s = s.copy(connected = true, printing = printing, paused = paused)
         _state.value = s
     }
