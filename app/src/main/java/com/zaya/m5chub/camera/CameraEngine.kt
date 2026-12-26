@@ -707,6 +707,7 @@ class CameraEngine private constructor(private val context: Context) {
      */
     fun processFrame(bitmap: Bitmap) {
         maybeCaptureSettledLayer(bitmap)
+        if (autoFrame) stepZoom()
         val det = multiDetector()
         val now = System.currentTimeMillis()
         if (det != null) {
@@ -727,7 +728,14 @@ class CameraEngine private constructor(private val context: Context) {
                     streamCrop = null
                 }
                 // auto-frame: plate box drives zoom
-                val plate = hits.filter { it.cls == 0 && it.conf > 0.4 }.maxByOrNull { it.conf }
+                val plate = hits.filter { it.cls == 0 && it.conf > 0.3 }.maxByOrNull { it.conf }
+                if (autoFrame && plate == null &&
+                    System.currentTimeMillis() - lastNoPlateLog > 15_000) {
+                    lastNoPlateLog = System.currentTimeMillis()
+                    val best = hits.maxByOrNull { it.conf }
+                    android.util.Log.w("CameraEngine",
+                        "auto-frame: no plate detection (best hit: cls=${best?.cls} conf=${best?.conf})")
+                }
                 if (autoFrame && plate != null) {
                     applyPlateZoom(plate, bitmap.width, bitmap.height)
                 }
@@ -764,35 +772,52 @@ class CameraEngine private constructor(private val context: Context) {
     @Volatile var streamCrop: FloatArray? = null
     private var cropAtPrint: FloatArray? = null
     private var lastPlateSeen = 0L
+    private var zoomTarget = 1.0f
+    private var smoothBox: FloatArray? = null
+    private var lastNoPlateLog = 0L
 
     /** Zoom (modest — resolution only) and set the digital crop for the plate box. */
     private fun applyPlateZoom(d: ObicoDetector.Detection, frameW: Int, frameH: Int) {
         lastPlateSeen = System.currentTimeMillis()
-        val cam = cameraRef
-        if (cam != null) {
-            val zs = cam.cameraInfo.zoomState.value
-            if (zs != null) {
-                val spanX = ((d.right - d.left).toFloat() / frameW).coerceAtLeast(0.15f)
-                val spanY = ((d.bottom - d.top).toFloat() / frameH).coerceAtLeast(0.12f)
-                val target = (0.8f / maxOf(spanX, spanY)).coerceIn(1.0f, 1.8f)
-                    .coerceAtMost(zs.maxZoomRatio)
-                val cur = zs.zoomRatio
-                if (Math.abs(target - cur) > 0.08f) {
-                    runCatching { cam.cameraControl.setZoomRatio(target) }
-                        .onFailure { android.util.Log.e("CameraEngine", "auto-frame zoom failed", it) }
-                    android.util.Log.i("CameraEngine",
-                        "auto-frame: plate ${"%.0f".format(spanX * 100)}x${"%.0f".format(spanY * 100)}% zoom $cur -> $target")
-                }
+        // EMA-smooth the plate box so the crop doesn't jitter between detections
+        val raw = floatArrayOf(d.left / frameW.toFloat(), d.top / frameH.toFloat(),
+            d.right / frameW.toFloat(), d.bottom / frameH.toFloat())
+        smoothBox = smoothBox?.let { s -> FloatArray(4) { i -> s[i] * 0.65f + raw[i] * 0.35f } } ?: raw
+        val b = smoothBox!!
+        val spanX = ((b[2] - b[0])).coerceAtLeast(0.15f)
+        val spanY = ((b[3] - b[1])).coerceAtLeast(0.12f)
+        cameraRef?.cameraInfo?.zoomState?.value?.let { zs ->
+            val newTarget = (0.8f / maxOf(spanX, spanY)).coerceIn(1.0f, 1.8f)
+                .coerceAtMost(zs.maxZoomRatio)
+            if (Math.abs(newTarget - zoomTarget) > 0.1f) {
+                android.util.Log.i("CameraEngine",
+                    "auto-frame: plate ${"%.0f".format(spanX * 100)}x${"%.0f".format(spanY * 100)}%, zoom target $zoomTarget -> $newTarget")
             }
+            zoomTarget = newTarget
         }
-        // digital crop: plate box + ~25% margin, clamped to the frame
-        val mx = maxOf((d.right - d.left) * 0.25f, 24f / frameW)
-        val my = maxOf((d.bottom - d.top) * 0.25f, 24f / frameH)
-        val x1 = ((d.left - mx) / frameW).coerceIn(0f, 1f)
-        val y1 = ((d.top - my) / frameH).coerceIn(0f, 1f)
-        val x2 = ((d.right + mx) / frameW).coerceIn(0f, 1f)
-        val y2 = ((d.bottom + my) / frameH).coerceIn(0f, 1f)
+        // digital crop: smoothed plate box + ~25% margin, clamped to the frame
+        val mx = maxOf((b[2] - b[0]) * 0.25f, 24f / frameW)
+        val my = maxOf((b[3] - b[1]) * 0.25f, 24f / frameH)
+        val x1 = (b[0] - mx).coerceIn(0f, 1f)
+        val y1 = (b[1] - my).coerceIn(0f, 1f)
+        val x2 = (b[2] + mx).coerceIn(0f, 1f)
+        val y2 = (b[3] + my).coerceIn(0f, 1f)
         streamCrop = floatArrayOf(x1, y1, x2, y2)
+    }
+
+    /**
+     * Exponential-ease the camera zoom toward zoomTarget — called every analyzer
+     * frame so zoom glides instead of jumping.
+     */
+    private fun stepZoom() {
+        val cam = cameraRef ?: return
+        val zs = cam.cameraInfo.zoomState.value ?: return
+        val cur = zs.zoomRatio
+        val t = zoomTarget
+        if (Math.abs(t - cur) < 0.02f) return
+        val next = cur + (t - cur) * 0.22f // 22% of the gap per frame ≈ smooth glide
+        runCatching { cam.cameraControl.setZoomRatio(next) }
+            .onFailure { android.util.Log.e("CameraEngine", "auto-frame zoom step failed", it) }
     }
 
     /** Crop helper: fractions -> pixel rect inside the bitmap. */
