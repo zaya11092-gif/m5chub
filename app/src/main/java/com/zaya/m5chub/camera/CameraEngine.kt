@@ -152,6 +152,9 @@ class CameraEngine private constructor(private val context: Context) {
                         publishStreamFrame(bmp, rot)
                         bmp.recycle()
                     }
+                }.onFailure { e ->
+                    // a silent per-frame failure would freeze the whole preview
+                    android.util.Log.e("CameraEngine", "analyzer frame failed", e)
                 }
                 img.close()
             }
@@ -458,9 +461,9 @@ class CameraEngine private constructor(private val context: Context) {
             }
             // digital crop around the plate (auto-framing)
             val crop = streamCrop
-            if (crop != null && out !== bmp) {
+            if (crop != null) {
                 val cropped = cropBitmap(out, crop)
-                out.recycle()
+                if (out !== bmp) out.recycle()
                 out = cropped
             }
             // night vision: mild lift on top of the manual exposure boost
@@ -830,27 +833,44 @@ class CameraEngine private constructor(private val context: Context) {
     }
 
     /**
-     * Exponential-ease the camera zoom toward zoomTarget — called every analyzer
-     * frame so zoom glides instead of jumping.
+     * Exponential-ease the camera zoom toward zoomTarget. Throttled to one
+     * command per 120 ms — a per-frame command storm can stall the sensor.
      */
     private fun stepZoom() {
         val cam = cameraRef ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastZoomStep < 120) return
         val zs = cam.cameraInfo.zoomState.value ?: return
         val cur = zs.zoomRatio
         val t = zoomTarget
         if (Math.abs(t - cur) < 0.02f) return
-        val next = cur + (t - cur) * 0.22f // 22% of the gap per frame ≈ smooth glide
+        lastZoomStep = now
+        val next = cur + (t - cur) * 0.22f // 22% of the gap per step ≈ smooth glide
         runCatching { cam.cameraControl.setZoomRatio(next) }
             .onFailure { android.util.Log.e("CameraEngine", "auto-frame zoom step failed", it) }
     }
+    private var lastZoomStep = 0L
 
     /** Crop helper: fractions -> pixel rect inside the bitmap. */
+    // reusable scratch buffer for the stream crop — avoids a fresh 640x480
+    // allocation (and the GC churn behind it) every single frame
+    private var cropScratch: Bitmap? = null
+
     private fun cropBitmap(bmp: Bitmap, crop: FloatArray): Bitmap {
         val x = (crop[0] * bmp.width).toInt().coerceIn(0, bmp.width - 8)
         val y = (crop[1] * bmp.height).toInt().coerceIn(0, bmp.height - 8)
         val w = ((crop[2] - crop[0]) * bmp.width).toInt().coerceIn(8, bmp.width - x)
         val h = ((crop[3] - crop[1]) * bmp.height).toInt().coerceIn(8, bmp.height - y)
-        return Bitmap.createBitmap(bmp, x, y, w, h)
+        var scratch = cropScratch
+        if (scratch == null || scratch.width != w || scratch.height != h || scratch.isRecycled) {
+            cropScratch?.recycle()
+            scratch = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            cropScratch = scratch
+        }
+        val canvas = android.graphics.Canvas(scratch)
+        canvas.drawBitmap(bmp, android.graphics.Rect(x, y, x + w, y + h),
+            android.graphics.Rect(0, 0, w, h), null)
+        return scratch
     }
 
     /** Analyze the latest captured/preview frame for failure anomalies (fallback paths). */
