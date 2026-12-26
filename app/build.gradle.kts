@@ -15,8 +15,8 @@ android {
         applicationId = "com.zaya.m5chub"
         minSdk = 29
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.4.3"
+        versionCode = 19
+        versionName = "1.4.5"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

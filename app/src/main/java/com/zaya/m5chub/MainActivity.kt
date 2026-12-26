@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         AppPrefs.init(this)
-        Updater.schedule(this)
+        AdminReceiver.reschedule(this)
         repo = PrinterRepo(lifecycleScope)
         engine = CameraEngine.get(this)
         engine.onDetectionAlert = { msg ->

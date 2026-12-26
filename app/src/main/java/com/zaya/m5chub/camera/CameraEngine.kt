@@ -589,20 +589,44 @@ class CameraEngine private constructor(private val context: Context) {
     private var lastSettleCheck = 0L
 
     /** Mean abs luma diff vs the previous analyzer frame (0-255 scale). */
+    /**
+     * Mean abs luma diff vs the previous frame. When the model has a plate box,
+     * only the print region is judged — background/gantry motion can't delay the
+     * layer snapshot; this is the object-detection-guided version of "same
+     * printhead position each layer". Buffer stays full-frame sized so a moving
+     * crop doesn't reset the comparison.
+     */
     private fun frameDiff(bitmap: Bitmap): Double {
+        val crop = smoothBox
         val small = Bitmap.createScaledBitmap(bitmap, 64, 48, true)
         val px = IntArray(64 * 48)
         small.getPixels(px, 0, 64, 0, 0, 64, 48)
         small.recycle()
-        val cur = ByteArray(64 * 48)
+        val cur = ByteArray(px.size)
         for (i in px.indices)
             cur[i] = (((px[i] shr 16 and 0xFF) * 30 + (px[i] shr 8 and 0xFF) * 59 + (px[i] and 0xFF) * 11) / 100).toByte()
         val prev = settlePrevFrame
         settlePrevFrame = cur
-        if (prev == null || prev.size != cur.size) return 255.0
-        var diff = 0L
-        for (i in cur.indices) diff += Math.abs(cur[i] - prev[i])
-        return diff.toDouble() / cur.size
+        if (prev == null) return 255.0
+        // judge only inside the plate box when the model provides one
+        var sum = 0L; var count = 0
+        val x0: Int; val y0: Int; val x1: Int; val y1: Int
+        if (crop != null) {
+            x0 = (crop[0] * 64).toInt().coerceIn(0, 63)
+            y0 = (crop[1] * 48).toInt().coerceIn(0, 47)
+            x1 = (crop[2] * 64).toInt().coerceIn(x0 + 4, 64)
+            y1 = (crop[3] * 48).toInt().coerceIn(y0 + 4, 48)
+        } else { x0 = 0; y0 = 0; x1 = 64; y1 = 48 }
+        for (y in y0 until y1) {
+            val row = y * 64
+            for (x in x0 until x1) {
+                val i = row + x
+                sum += Math.abs(cur[i] - prev[i])
+                count++
+            }
+        }
+        if (count == 0) return 255.0
+        return sum.toDouble() / count
     }
 
     /**

@@ -109,7 +109,7 @@ class WebcamServer(
                     out.flush()
                 }
             }
-            Thread.sleep(15) // poll for new frames; camera rate (~15-25fps) is the ceiling
+            Thread.sleep(8) // poll for new frames; camera rate (~15-25fps) is the ceiling
         }
     }
 
