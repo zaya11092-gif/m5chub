@@ -31,6 +31,12 @@ object Updater {
             "m5chub-update-check",
             ExistingPeriodicWorkPolicy.KEEP,
             androidx.work.PeriodicWorkRequestBuilder<UpdateWorker>(1, TimeUnit.DAYS).build())
+        // fast retry loop: cheap when up-to-date (one API call), but installs a
+        // print-deferred update within ~30 min of the print ending
+        wm.enqueueUniquePeriodicWork(
+            "m5chub-update-retry",
+            ExistingPeriodicWorkPolicy.KEEP,
+            androidx.work.PeriodicWorkRequestBuilder<UpdateWorker>(30, TimeUnit.MINUTES).build())
     }
 
     /** Returns a status string for the UI. */
@@ -68,19 +74,31 @@ object Updater {
             if (apkUrl == null) return@withContext "release has no APK"
             val updatesDir = File(context.filesDir, "updates").apply { mkdirs() }
             val dest = File(updatesDir, "update-${versionCode}.apk")
-            val dl = okhttp3.Request.Builder().url(apkUrl).build()
-            client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
-                .newCall(dl).execute().use { r ->
-                    if (!r.isSuccessful) return@withContext "apk download failed (HTTP ${r.code})"
-                    dest.outputStream().use { o -> r.body!!.byteStream().copyTo(o) }
+            val complete = dest.exists() && dest.length() == apkSize && apkSize > 0
+            if (!complete) {
+                // resume-friendly download: fetch to a temp file, then move into place
+                val tmp = File(updatesDir, "update-${versionCode}.part")
+                val dl = okhttp3.Request.Builder().url(apkUrl).build()
+                client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
+                    .newCall(dl).execute().use { r ->
+                        if (!r.isSuccessful) return@withContext "apk download failed (HTTP ${r.code})"
+                        tmp.outputStream().use { o -> r.body!!.byteStream().copyTo(o) }
+                    }
+                if (tmp.length() != apkSize) {
+                    tmp.delete()
+                    return@withContext "apk download incomplete (${tmp.length()}/$apkSize bytes) — will retry"
                 }
+                tmp.renameTo(dest)
+            }
             pruneOldUpdates(updatesDir, keep = 2) // newest pending + previous for rollback
-            // never interrupt an active or paused print — the update waits
+            // never interrupt an active or paused print — the update waits for the
+            // periodic retry worker; already-downloaded APK is reused next time
             if (com.zaya.m5chub.data.PrinterRepo.printingNow) {
                 return@withContext "print in progress — update v$versionCode saved, installs after it ends"
             }
             queueInstall(context, dest)
-            "update v$versionCode downloaded (${apkSize / 1e6} MB) — confirm to install"
+            if (complete) "pending update v$versionCode — confirm to install"
+            else "update v$versionCode downloaded (${apkSize / 1e6} MB) — confirm to install"
         } catch (e: Exception) {
             "update check failed: ${e.message}"
         }
