@@ -323,7 +323,20 @@ class MainActivity : ComponentActivity() {
             factory = { ctx2 ->
                 PreviewView(ctx2).also { pv ->
                     previewView = pv
-                    engine.rebind(ctx, lifecycleOwner, pv)
+                    // bind AFTER the view is attached to the window — binding an
+                    // unattached PreviewView renders black until it's recreated
+                    // (the old tab-switch-to-fix-the-black-screen glitch)
+                    pv.doOnAttachedToWindow { engine.rebind(ctx, lifecycleOwner, pv) }
+                }
+            },
+            update = { pv ->
+                // safety net: if the camera isn't streaming but the view is
+                // attached, bind now (covers race with the attach callback)
+                pv.post {
+                    if (pv.isAttachedToWindow && previewView === pv &&
+                        engine.previewView !== pv && pv.display != null) {
+                        engine.rebind(ctx, lifecycleOwner, pv)
+                    }
                 }
             },
             modifier = modifier)

@@ -113,6 +113,7 @@ class CameraEngine private constructor(private val context: Context) {
             lastBindContext = context
             lastBindOwner = lifecycleOwner
             lastBindView = view
+            previewView = view
             val capture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setResolutionSelector(
