@@ -326,7 +326,7 @@ class MainActivity : ComponentActivity() {
                     // bind AFTER the view is attached to the window — binding an
                     // unattached PreviewView renders black until it's recreated
                     // (the old tab-switch-to-fix-the-black-screen glitch)
-                    pv.doOnAttachedToWindow { engine.rebind(ctx, lifecycleOwner, pv) }
+                    pv.post { if (pv.isAttachedToWindow) engine.rebind(ctx, lifecycleOwner, pv) }
                 }
             },
             update = { pv ->
